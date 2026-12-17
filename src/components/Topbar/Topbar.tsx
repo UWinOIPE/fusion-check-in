@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDownIcon, SettingsIcon, LogOutIcon } from '../icons/NavIcons'
+import { Link } from 'react-router-dom'
+import { ChevronDownIcon, HelpCircleIcon, SettingsIcon, LogOutIcon } from '../icons/NavIcons'
 import { openInNewTabWithSession } from '../../lib/newTabSession'
 
 interface TopbarProps {
@@ -66,6 +67,14 @@ export function Topbar({ name, initials, role, onLogout }: TopbarProps) {
               signed in" is unchecked (confirmed: a plain target="_blank" click alone doesn't
               reliably carry a sessionStorage-based session into the new tab, particularly in
               Incognito). */}
+          <Link
+            to="/help"
+            onClick={() => setOpen(false)}
+            className="flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-3 text-left text-[13.5px] font-semibold text-[#33415c] no-underline cursor-pointer [transition:background-color_150ms_ease] hover:bg-[#f2f5fa]"
+          >
+            <HelpCircleIcon size={15} />
+            Help
+          </Link>
           <a
             href="/settings"
             target="_blank"

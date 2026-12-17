@@ -8,6 +8,7 @@ import {
   HomeIcon,
   CalendarIcon,
   PeopleIcon,
+  HelpCircleIcon,
   SettingsIcon,
   LogOutIcon,
   MenuIcon,
@@ -302,6 +303,14 @@ function MobileMenu({ open, onClose, expandedTo, onToggleExpanded, accountName, 
           <span className="block text-[13.5px] font-bold text-[#12284a]">{accountName}</span>
           <span className="block text-[12px] text-[#9aa6ba]">{accountRole}</span>
         </div>
+        <NavLink
+          to="/help"
+          onClick={onClose}
+          className="flex items-center gap-3 rounded-[10px] border-none px-[14px] py-3 text-left text-[14.5px] no-underline cursor-pointer [transition:background-color_150ms_ease,color_150ms_ease] bg-transparent font-medium text-[#56617a] hover:bg-[#f2f5fa] hover:text-[#12284a]"
+        >
+          <HelpCircleIcon size={19} />
+          Help
+        </NavLink>
         {/* See Topbar.tsx's Settings link for how a session stored in sessionStorage survives
             opening this in a new tab. */}
         <a

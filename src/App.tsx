@@ -28,6 +28,7 @@ import { StudentDirectoryPage } from './pages/StudentDirectory/StudentDirectoryP
 import { StudentAnalyticsPage } from './pages/Students/StudentAnalyticsPage'
 import { PassToolsPage } from './pages/PassTools/PassToolsPage'
 import { SettingsPage } from './pages/Settings/SettingsPage'
+import { HelpPage } from './pages/Help/HelpPage'
 import { ComingSoon } from './pages/ComingSoon/ComingSoon'
 
 function AppRoutes() {
@@ -83,6 +84,7 @@ function AppRoutes() {
           <Route path="/students/import" element={<ImportStudentsPage />} />
           <Route path="/students/passes" element={<PassToolsPage key={location.key} />} />
           <Route path="/students/analytics" element={<StudentAnalyticsPage />} />
+          <Route path="/help" element={<HelpPage />} />
           <Route path="*" element={<ComingSoon />} />
         </Route>
       </Route>

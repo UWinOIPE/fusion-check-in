@@ -174,6 +174,44 @@ export async function fetchAllStudents(): Promise<Student[]> {
   return (data ?? []).map((row) => mapStudentRow(row as unknown as StudentRow))
 }
 
+export interface QuickAddStudentInput {
+  firstName: string
+  lastName: string
+  email: string
+  isUwindsorStudent: boolean
+  institution: string | null
+}
+
+// A minimal student record, created inline from the event invite screen when staff try to invite
+// someone who isn't in the directory yet (see InviteeSelector.tsx). Faculty/program/level/year
+// aren't known at this point, so they're left as clear placeholders — staff can fill in the real
+// values later from Pass Tools, the same place every student's profile is already editable from.
+export async function quickAddStudent(input: QuickAddStudentInput): Promise<Student> {
+  const { data: row, error } = await supabase
+    .from('students')
+    .insert({
+      first_name: input.firstName,
+      last_name: input.lastName,
+      email: input.email,
+      faculty: 'Not specified',
+      program: 'Not specified',
+      level: 'Undergraduate',
+      year: 'Not specified',
+      status: 'Active',
+      is_uwindsor_student: input.isUwindsorStudent,
+      institution: input.institution,
+    })
+    .select()
+    .single()
+  if (error || !row) throw error ?? new Error('Failed to create student.')
+
+  // Every student is expected to have a pass row (Fusion Passes, the scanner, etc. all assume
+  // one) — created the same way AddStudentForm.tsx does it, right after the student row itself.
+  await supabase.from('passes').insert({ student_id: row.id })
+
+  return mapStudentRow(row as unknown as StudentRow)
+}
+
 // The live total number of students in the database — used as the effective "capacity" for an
 // Open-registration event (any student can check in, so the ceiling is the whole student body),
 // in place of a hardcoded or infinite denominator. A lightweight count, same pattern as

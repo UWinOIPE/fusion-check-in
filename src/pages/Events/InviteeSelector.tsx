@@ -8,8 +8,9 @@ import {
 import { SearchIcon, FileUploadIcon, PersonPlusIcon, XIcon } from '../../components/icons/NavIcons'
 import { openInNewTabWithSession } from '../../lib/newTabSession'
 import { Pill } from '../../components/Pill/Pill'
-import { FACULTIES, YEARS } from '../AddStudent/addStudentData'
-import { STATUS_COLORS, type Student } from '../StudentDirectory/studentDirectoryData'
+import { radioGroupKeyDown } from '../../lib/radioGroup'
+import { FACULTIES, YEARS, STUDENT_TYPES, EMAIL_PATTERN, NAME_PATTERN, type StudentType } from '../AddStudent/addStudentData'
+import { STATUS_COLORS, quickAddStudent, type Student } from '../StudentDirectory/studentDirectoryData'
 
 interface InviteeSelectorProps {
   students: Student[]
@@ -19,6 +20,26 @@ interface InviteeSelectorProps {
   // Completed events keep their invite list as a historical record — the list still renders (so
   // staff can see who was invited) but nothing here can change it.
   readOnly?: boolean
+  // Called once a quick-added student is actually saved, so the parent can add them to its own
+  // student list — otherwise they'd vanish from view the moment this component re-filters, since
+  // `students` itself is owned by the parent, not this component.
+  onStudentAdded: (student: Student) => void
+}
+
+interface QuickAddForm {
+  firstName: string
+  lastName: string
+  email: string
+  studentType: StudentType
+  institution: string
+}
+
+const EMPTY_QUICK_ADD_FORM: QuickAddForm = {
+  firstName: '',
+  lastName: '',
+  email: '',
+  studentType: 'University of Windsor',
+  institution: '',
 }
 
 const FILTER_SELECT_CLASSES =
@@ -42,7 +63,7 @@ interface CsvPreview {
   columnUsed: 'student_number' | 'email'
 }
 
-export function InviteeSelector({ students, loading, selected, onChange, readOnly = false }: InviteeSelectorProps) {
+export function InviteeSelector({ students, loading, selected, onChange, readOnly = false, onStudentAdded }: InviteeSelectorProps) {
   const [search, setSearch] = useState('')
   const [faculty, setFaculty] = useState('All')
   const [program, setProgram] = useState('All')
@@ -51,6 +72,67 @@ export function InviteeSelector({ students, loading, selected, onChange, readOnl
   const [csvError, setCsvError] = useState('')
   const [csvPreview, setCsvPreview] = useState<CsvPreview | null>(null)
   const csvInputRef = useRef<HTMLInputElement>(null)
+
+  const [quickAddOpen, setQuickAddOpen] = useState(false)
+  const [quickAddForm, setQuickAddForm] = useState<QuickAddForm>(EMPTY_QUICK_ADD_FORM)
+  const [quickAddError, setQuickAddError] = useState('')
+  const [quickAddSubmitting, setQuickAddSubmitting] = useState(false)
+
+  function updateQuickAdd<K extends keyof QuickAddForm>(key: K, value: QuickAddForm[K]) {
+    setQuickAddForm((prev) => ({ ...prev, [key]: value }))
+  }
+
+  async function handleQuickAddSubmit() {
+    setQuickAddError('')
+    const firstName = quickAddForm.firstName.trim()
+    const lastName = quickAddForm.lastName.trim()
+    const email = quickAddForm.email.trim()
+    const isOutsideStudent = quickAddForm.studentType === 'Outside student'
+
+    if (!firstName || !NAME_PATTERN.test(firstName)) {
+      setQuickAddError('Enter a valid first name.')
+      return
+    }
+    if (!lastName || !NAME_PATTERN.test(lastName)) {
+      setQuickAddError('Enter a valid last name.')
+      return
+    }
+    if (!email || !EMAIL_PATTERN.test(email)) {
+      setQuickAddError('Enter a valid email address.')
+      return
+    }
+    if (!isOutsideStudent && !email.toLowerCase().endsWith('@uwindsor.ca')) {
+      setQuickAddError('Must be a valid @uwindsor.ca email, or switch to Outside student.')
+      return
+    }
+
+    setQuickAddSubmitting(true)
+    try {
+      const student = await quickAddStudent({
+        firstName,
+        lastName,
+        email,
+        isUwindsorStudent: !isOutsideStudent,
+        institution: isOutsideStudent ? quickAddForm.institution.trim() || null : null,
+      })
+      onStudentAdded(student)
+      const next = new Set(selected)
+      next.add(student.uuid)
+      onChange(next)
+      setQuickAddForm(EMPTY_QUICK_ADD_FORM)
+      setQuickAddOpen(false)
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code
+      const details = (err as { details?: string })?.details
+      if (code === '23505' && details?.includes('(email)')) {
+        setQuickAddError('A student with that email already exists.')
+      } else {
+        setQuickAddError('Something went wrong adding this student. Please try again.')
+      }
+    } finally {
+      setQuickAddSubmitting(false)
+    }
+  }
 
   const programs = useMemo(() => Array.from(new Set(students.map((s) => s.program).filter(Boolean))).sort(), [students])
 
@@ -177,10 +259,30 @@ export function InviteeSelector({ students, loading, selected, onChange, readOnl
           {selected.size} student{selected.size === 1 ? '' : 's'} invited
         </span>
         {!readOnly && (
-          <button type="button" onClick={() => setCsvOpen((open) => !open)} className={SMALL_BTN_CLASSES}>
-            <FileUploadIcon size={14} />
-            {csvOpen ? 'Hide CSV upload' : 'Upload CSV'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setQuickAddOpen((open) => !open)
+                setCsvOpen(false)
+              }}
+              className={SMALL_BTN_CLASSES}
+            >
+              <PersonPlusIcon size={14} />
+              {quickAddOpen ? 'Hide add student' : 'Add new student'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCsvOpen((open) => !open)
+                setQuickAddOpen(false)
+              }}
+              className={SMALL_BTN_CLASSES}
+            >
+              <FileUploadIcon size={14} />
+              {csvOpen ? 'Hide CSV upload' : 'Upload CSV'}
+            </button>
+          </div>
         )}
       </div>
 
@@ -190,12 +292,90 @@ export function InviteeSelector({ students, loading, selected, onChange, readOnl
         </p>
       )}
 
+      {!readOnly && quickAddOpen && (
+        <div className="flex flex-col gap-3 rounded-[14px] border border-[#eef1f6] bg-[#fbfcfe] p-4">
+          <p className="m-0 text-[12.5px] text-[#7c8aa0]">Not in the directory yet? Add them here, and they&rsquo;ll be invited right away.</p>
+
+          <div role="radiogroup" aria-label="Student type" className="inline-flex w-fit gap-0.5 rounded-xl bg-[#eef1f6] p-1">
+            {STUDENT_TYPES.map((type) => (
+              <button
+                key={type}
+                type="button"
+                role="radio"
+                aria-checked={quickAddForm.studentType === type}
+                tabIndex={quickAddForm.studentType === type ? 0 : -1}
+                onClick={() => updateQuickAdd('studentType', type)}
+                onKeyDown={(e) => radioGroupKeyDown(e, (i) => updateQuickAdd('studentType', STUDENT_TYPES[i]))}
+                className={`rounded-[9px] border-none px-4 py-2 text-[12.5px] font-semibold cursor-pointer [transition:background-color_150ms_ease,color_150ms_ease] ${
+                  quickAddForm.studentType === type ? 'bg-[#12284a] text-white' : 'bg-transparent text-[#56617a] hover:text-[#12284a]'
+                }`}
+              >
+                {type}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 max-[480px]:grid-cols-1">
+            <input
+              type="text"
+              aria-label="First name"
+              value={quickAddForm.firstName}
+              onChange={(e) => updateQuickAdd('firstName', e.target.value)}
+              placeholder="First name"
+              className="w-full rounded-[10px] border border-[#e2e6ee] bg-white px-3 py-2.5 text-[13px] text-[#12284a] outline-none focus:border-[#0d9488]"
+            />
+            <input
+              type="text"
+              aria-label="Last name"
+              value={quickAddForm.lastName}
+              onChange={(e) => updateQuickAdd('lastName', e.target.value)}
+              placeholder="Last name"
+              className="w-full rounded-[10px] border border-[#e2e6ee] bg-white px-3 py-2.5 text-[13px] text-[#12284a] outline-none focus:border-[#0d9488]"
+            />
+          </div>
+
+          <input
+            type="email"
+            aria-label="Email"
+            value={quickAddForm.email}
+            onChange={(e) => updateQuickAdd('email', e.target.value)}
+            placeholder={quickAddForm.studentType === 'Outside student' ? 'Their email' : 'e.g. student@uwindsor.ca'}
+            className="w-full rounded-[10px] border border-[#e2e6ee] bg-white px-3 py-2.5 text-[13px] text-[#12284a] outline-none focus:border-[#0d9488]"
+          />
+
+          {quickAddForm.studentType === 'Outside student' && (
+            <input
+              type="text"
+              aria-label="Institution"
+              value={quickAddForm.institution}
+              onChange={(e) => updateQuickAdd('institution', e.target.value)}
+              placeholder="Their school or institution (optional)"
+              className="w-full rounded-[10px] border border-[#e2e6ee] bg-white px-3 py-2.5 text-[13px] text-[#12284a] outline-none focus:border-[#0d9488]"
+            />
+          )}
+
+          {quickAddError && (
+            <div className="rounded-[10px] border border-[#f8c9c9] bg-[#fde8e8] px-3.5 py-2.5 text-[12.5px] font-semibold text-[#d1453d]">
+              {quickAddError}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleQuickAddSubmit}
+            disabled={quickAddSubmitting}
+            className="inline-flex w-fit items-center gap-1.5 rounded-[10px] border-none bg-[#0d9488] px-4 py-2 text-[12.5px] font-bold text-white cursor-pointer [transition:background-color_150ms_ease] hover:bg-[#0b7d73] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {quickAddSubmitting ? 'Adding...' : 'Add & invite'}
+          </button>
+        </div>
+      )}
+
       {!readOnly && csvOpen && (
         <div className="flex flex-col gap-3 rounded-[14px] border border-[#eef1f6] bg-[#fbfcfe] p-4">
           <p className="m-0 text-[12.5px] text-[#7c8aa0]">
-            Upload a CSV or Excel (.xlsx) file with a<span className="font-semibold text-[#12284a]">student_number</span> column, an{' '}
-            <span className="font-semibold text-[#12284a]">email</span> column, or both. A row with a blank student number
-            still matches by email. Rows are matched against existing students, and nothing is added until you confirm.
+            Upload a CSV or Excel file with a <span className="font-semibold text-[#12284a]">student_number</span> column, an{' '}
+            <span className="font-semibold text-[#12284a]">email</span> column, or both. Nothing is added until you confirm.
           </p>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -355,7 +535,19 @@ export function InviteeSelector({ students, loading, selected, onChange, readOnl
       {loading ? (
         <p className="m-0 py-6 text-center text-[13px] text-[#7c8aa0]">Loading students&hellip;</p>
       ) : filtered.length === 0 ? (
-        <p className="m-0 py-6 text-center text-[13px] text-[#7c8aa0]">No students match these filters.</p>
+        <div className="flex flex-col items-center gap-2 py-6 text-center">
+          <p className="m-0 text-[13px] text-[#7c8aa0]">No students match these filters.</p>
+          {!readOnly && !quickAddOpen && (
+            <button
+              type="button"
+              onClick={() => setQuickAddOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-[10px] border border-[#dbf3ef] bg-[#f0fdfa] px-3.5 py-2 text-[12.5px] font-bold text-[#0d9488] cursor-pointer hover:bg-[#dbf3ef]"
+            >
+              <PersonPlusIcon size={14} />
+              Not in the directory? Add them
+            </button>
+          )}
+        </div>
       ) : (
         <>
           <div className="max-h-[380px] overflow-auto rounded-[14px] border border-[#eef1f6] max-[701px]:hidden">

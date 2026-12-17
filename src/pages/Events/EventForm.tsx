@@ -1294,6 +1294,7 @@ export function EventForm({ mode, initialEvent, initialSessions, onCancel, onSav
         selected={invitees}
         onChange={setInvitees}
         readOnly={isLockedByCompletion}
+        onStudentAdded={(student) => setAllStudents((prev) => [...prev, student])}
       />
     </section>
   )

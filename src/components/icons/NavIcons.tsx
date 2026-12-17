@@ -98,6 +98,16 @@ export function SettingsIcon({ size = 20 }: IconProps) {
   )
 }
 
+export function HelpCircleIcon({ size = 20 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.3 9.3a2.7 2.7 0 1 1 3.7 2.5c-.8.4-1 .8-1 1.7" />
+      <path d="M12 17.2v.1" />
+    </svg>
+  )
+}
+
 export function ChevronRightIcon({ size = 18 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
