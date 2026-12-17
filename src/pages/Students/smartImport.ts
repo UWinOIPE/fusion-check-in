@@ -8,7 +8,7 @@
 // bundle entirely; isEmail is the only one this file needs.
 import isEmail from 'validator/lib/isEmail'
 import { matchFaculty } from '../../data/facultyProgramLookup'
-import { LEVELS, STUDENT_ID_PATTERN } from '../AddStudent/addStudentData'
+import { LEVELS, STUDENT_ID_PATTERN, STUDENT_TYPES } from '../AddStudent/addStudentData'
 import { EXPECTED_FIELD_KEYS, type ColumnMapping, type ExpectedField } from './csvImportData'
 import { needsCaseFix, toNameCase } from './nameCase'
 
@@ -149,7 +149,12 @@ function cleanProgramLevel(raw: string, programText: string): CleanedField {
   return field(raw, trimmed, 'low', 'Could not determine program level')
 }
 
-function cleanFaculty(raw: string, programText: string): CleanedField {
+function cleanFaculty(raw: string, programText: string, isOutsideStudent: boolean): CleanedField {
+  // An outside student's faculty is free text, never matched against the University of Windsor's
+  // own closed list — same bypass the manual Add Student form and the plain CSV import path
+  // already give it. Matching it here would wrongly flag a real value like "Computer Science" as
+  // unrecognized just because it isn't one of the university's own faculty names.
+  if (isOutsideStudent) return field(raw, raw.trim(), 'high')
   if (!raw.trim() && !programText.trim()) return field(raw, '', 'high') // blank is fine — faculty is optional
 
   const match = matchFaculty(raw, programText)
@@ -159,6 +164,20 @@ function cleanFaculty(raw: string, programText: string): CleanedField {
   // rather than it silently becoming the record, since Fuse.js can be wrong on a short string.
   const confidence: Confidence = match.score < 0.2 ? 'medium' : 'low'
   return field(raw, match.faculty, confidence, `Fuzzy-matched from ${match.via === 'program' ? 'program' : 'faculty'} text — confirm this`)
+}
+
+function cleanStudentType(raw: string): CleanedField {
+  const trimmed = raw.trim()
+  if (!trimmed) return field(raw, '', 'high') // blank is fine — defaults to University of Windsor downstream
+  const exact = STUDENT_TYPES.find((t) => t.toLowerCase() === trimmed.toLowerCase())
+  if (exact) return field(raw, exact, 'high')
+  return field(raw, trimmed, 'low', `Could not match a student type — should be ${STUDENT_TYPES.join(' or ')}`)
+}
+
+function cleanInstitution(raw: string): CleanedField {
+  const trimmed = raw.trim()
+  if (!trimmed) return field(raw, '', 'high') // blank is fine — institution is optional
+  return field(raw, trimmed, 'high')
 }
 
 function cleanProgram(raw: string): CleanedField {
@@ -179,12 +198,16 @@ function getRawValue(raw: Record<string, string>, mapping: ColumnMapping, key: E
 
 export function cleanRow(raw: Record<string, string>, mapping: ColumnMapping): CleanedFields {
   const programRaw = getRawValue(raw, mapping, 'program')
+  const studentType = cleanStudentType(getRawValue(raw, mapping, 'student_type'))
+  const isOutsideStudent = studentType.value === 'Outside student'
   return {
     student_number: cleanStudentNumber(getRawValue(raw, mapping, 'student_number')),
     first_name: cleanName(getRawValue(raw, mapping, 'first_name')),
     last_name: cleanName(getRawValue(raw, mapping, 'last_name')),
     email: cleanEmail(getRawValue(raw, mapping, 'email')),
-    faculty: cleanFaculty(getRawValue(raw, mapping, 'faculty'), programRaw),
+    student_type: studentType,
+    faculty: cleanFaculty(getRawValue(raw, mapping, 'faculty'), programRaw, isOutsideStudent),
+    institution: cleanInstitution(getRawValue(raw, mapping, 'institution')),
     program: cleanProgram(programRaw),
     program_level: cleanProgramLevel(getRawValue(raw, mapping, 'program_level'), programRaw),
     year: cleanYear(getRawValue(raw, mapping, 'year')),

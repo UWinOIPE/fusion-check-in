@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { SearchIcon, RefreshIcon, ChevronLeftIcon, ChevronRightIcon } from '../../components/icons/NavIcons'
 import { rowActivationProps } from '../../lib/rowActivation'
-import { FACULTIES, LEVELS, YEARS, getLiveProgramSuggestions, type StudentLevel } from '../AddStudent/addStudentData'
+import { FACULTIES, LEVELS, YEARS, STUDENT_TYPES, getLiveProgramSuggestions, type StudentLevel } from '../AddStudent/addStudentData'
+import { radioGroupKeyDown } from '../../lib/radioGroup'
 import { ProgramAutocomplete } from '../AddStudent/ProgramAutocomplete'
 import { QrPassPreview } from '../AddStudent/QrPassPreview'
 import { generatePassPdf } from './generatePassPdf'
@@ -23,7 +24,11 @@ interface EditForm {
   firstName: string
   lastName: string
   email: string
+  isOutsideStudent: boolean
   faculty: string
+  // '' here means "no institution set" — converted to/from Student.institution's null in
+  // toEditForm/diffEditForm below, same convention as every other optional text field in this form.
+  institution: string
   program: string
   level: StudentLevel
   year: string
@@ -104,7 +109,9 @@ function toEditForm(student: Student): EditForm {
     firstName: student.firstName,
     lastName: student.lastName,
     email: student.email,
+    isOutsideStudent: !student.isUwindsorStudent,
     faculty: student.faculty,
+    institution: student.institution ?? '',
     program: student.program,
     level: student.level,
     year: student.year,
@@ -113,13 +120,16 @@ function toEditForm(student: Student): EditForm {
 }
 
 // Only the fields that actually changed — sent as-is to updateStudent() so the UPDATE only
-// touches those columns.
-function diffEditForm(form: EditForm, original: Student): Partial<EditForm> {
-  const changes: Partial<EditForm> = {}
+// touches those columns. isOutsideStudent (a UI-only flag, not a Student field) is translated back
+// into the real isUwindsorStudent column here, and a blank institution back into null.
+function diffEditForm(form: EditForm, original: Student): Partial<Omit<Student, 'uuid' | 'fullName'>> {
+  const changes: Partial<Omit<Student, 'uuid' | 'fullName'>> = {}
   if (form.firstName !== original.firstName) changes.firstName = form.firstName
   if (form.lastName !== original.lastName) changes.lastName = form.lastName
   if (form.email !== original.email) changes.email = form.email
+  if (form.isOutsideStudent === original.isUwindsorStudent) changes.isUwindsorStudent = !form.isOutsideStudent
   if (form.faculty !== original.faculty) changes.faculty = form.faculty
+  if (form.institution !== (original.institution ?? '')) changes.institution = form.institution.trim() || null
   if (form.program !== original.program) changes.program = form.program
   if (form.level !== original.level) changes.level = form.level
   if (form.year !== original.year) changes.year = form.year
@@ -216,6 +226,15 @@ export function PassToolsPage() {
     setSaveError('')
   }
 
+  function handleStudentTypeChange(type: (typeof STUDENT_TYPES)[number]) {
+    // Switching types clears the faculty/institution picks made under the other one, same reason
+    // as AddStudentForm.tsx's own handleStudentTypeChange — a leftover value from the other type
+    // shouldn't silently carry over and get saved.
+    setForm((prev) => (prev ? { ...prev, isOutsideStudent: type === 'Outside student', faculty: '', institution: '', program: '' } : prev))
+    setSavedFlash(false)
+    setSaveError('')
+  }
+
   function handleLevelChange(level: StudentLevel) {
     setForm((prev) => (prev ? { ...prev, level, program: '' } : prev))
     setSavedFlash(false)
@@ -228,7 +247,9 @@ export function PassToolsPage() {
       (form.firstName !== selected.firstName ||
         form.lastName !== selected.lastName ||
         form.email !== selected.email ||
+        form.isOutsideStudent === selected.isUwindsorStudent ||
         form.faculty !== selected.faculty ||
+        form.institution !== (selected.institution ?? '') ||
         form.program !== selected.program ||
         form.level !== selected.level ||
         form.year !== selected.year ||
@@ -657,20 +678,72 @@ export function PassToolsPage() {
                 />
               </div>
 
+              <div className="flex flex-col gap-1.5">
+                <span className={FIELD_LABEL_CLASSES}>Student type</span>
+                <div
+                  role="radiogroup"
+                  aria-label="Student type"
+                  className="inline-flex w-fit gap-0.5 rounded-xl bg-[#eef1f6] p-1"
+                >
+                  {STUDENT_TYPES.map((type) => {
+                    const checked = form.isOutsideStudent === (type === 'Outside student')
+                    return (
+                      <button
+                        key={type}
+                        type="button"
+                        role="radio"
+                        aria-checked={checked}
+                        tabIndex={checked ? 0 : -1}
+                        onClick={() => handleStudentTypeChange(type)}
+                        onKeyDown={(e) => radioGroupKeyDown(e, (i) => handleStudentTypeChange(STUDENT_TYPES[i]))}
+                        className={`rounded-[9px] border-none px-5 py-[9px] text-[13.5px] font-semibold [transition:background-color_150ms_ease,color_150ms_ease] ${
+                          checked ? 'bg-[#12284a] text-white' : 'cursor-pointer bg-transparent text-[#56617a] hover:text-[#12284a]'
+                        }`}
+                      >
+                        {type}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {form.isOutsideStudent && (
+                <div className="flex flex-col gap-1.5">
+                  <label className={FIELD_LABEL_CLASSES}>Institution</label>
+                  <input
+                    type="text"
+                    value={form.institution}
+                    onChange={(e) => updateField('institution', e.target.value)}
+                    placeholder="e.g. their school or company"
+                    className={INPUT_CLASSES}
+                  />
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-4 max-[641px]:grid-cols-1">
                 <div className="flex flex-col gap-1.5">
                   <label className={FIELD_LABEL_CLASSES}>Faculty</label>
-                  <select
-                    value={form.faculty}
-                    onChange={(e) => handleFacultyChange(e.target.value)}
-                    className={`${INPUT_CLASSES} cursor-pointer`}
-                  >
-                    {FACULTIES.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))}
-                  </select>
+                  {form.isOutsideStudent ? (
+                    <input
+                      type="text"
+                      value={form.faculty}
+                      onChange={(e) => updateField('faculty', e.target.value)}
+                      placeholder="e.g. their department, if they have one"
+                      className={INPUT_CLASSES}
+                    />
+                  ) : (
+                    <select
+                      value={form.faculty}
+                      onChange={(e) => handleFacultyChange(e.target.value)}
+                      className={`${INPUT_CLASSES} cursor-pointer`}
+                    >
+                      {FACULTIES.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-1.5">

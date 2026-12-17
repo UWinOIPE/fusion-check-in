@@ -103,8 +103,11 @@ function AttendanceBarChart({ stats, bestKey }: { stats: GroupStat[]; bestKey: s
         const isBest = group.key === bestKey
         return (
           <div key={group.key} className="flex min-w-[64px] flex-1 flex-col items-center gap-2">
-            <span className="text-[12.5px] font-bold" style={{ color: isBest ? '#a0740f' : '#56617a' }}>
-              {group.pct !== null ? `${group.pct}%` : '—'}
+            <span className="flex flex-col items-center leading-tight">
+              <span className="text-[12.5px] font-bold" style={{ color: isBest ? '#a0740f' : '#56617a' }}>
+                {group.pct !== null ? `${group.pct}%` : 'N/A'}
+              </span>
+              <span className="text-[11px] font-semibold text-[#9aa6ba]">{group.count}</span>
             </span>
             <div className="flex h-[140px] w-full items-end rounded-t-lg bg-[#f5f8fc]">
               <div

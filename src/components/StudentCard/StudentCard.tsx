@@ -48,9 +48,16 @@ export function StudentCard({ student, onClick, trailing }: StudentCardProps) {
         </span>
       </div>
       <div className="text-[13px] text-[#56617a]">{student.email}</div>
-      {(student.faculty || student.program) && (
+      {!student.isUwindsorStudent && (
+        <span className="inline-flex w-fit items-center rounded-full bg-[#eef2ff] px-2 py-[2px] text-[10.5px] font-bold text-[#4f46e5]">
+          Outside
+        </span>
+      )}
+      {(student.institution || student.faculty || student.program) && (
         <div className="text-[13px] text-[#56617a]">
-          {[student.faculty, student.program].filter(Boolean).join(' · ')}
+          {student.isUwindsorStudent
+            ? [student.faculty, student.program].filter(Boolean).join(' · ')
+            : [student.institution, student.faculty].filter(Boolean).join(' · ')}
         </div>
       )}
       {(student.level || student.year) && (

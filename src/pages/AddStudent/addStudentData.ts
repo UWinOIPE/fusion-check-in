@@ -2,12 +2,85 @@ import { fetchDistinctPrograms } from '../StudentDirectory/studentDirectoryData'
 
 export const OTHER_OPTION = 'Other (type manually)'
 
+// Which email rule and which Faculty field to show. A University of Windsor student must use a
+// real @uwindsor.ca email and picks their faculty from the university's own list; an outside
+// student (another school, or a non-student guest) can use any email, and types their own
+// faculty/institution in free text instead, since the university's list doesn't apply to them.
+export const STUDENT_TYPES = ['University of Windsor', 'Outside student'] as const
+export type StudentType = (typeof STUDENT_TYPES)[number]
+
 export const STUDENT_ID_PATTERN = /^\d{9}$/
 
 // A pragmatic "does this look like an email" shape check — not full RFC 5322, which would reject
 // or accept plenty of real addresses either way. This just catches the obviously-malformed cases
 // (no @, no domain, stray spaces) before the stricter @uwindsor.ca domain check runs.
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+// Well-known domains worth catching a typo of — an outside student's email has no domain
+// restriction (unlike @uwindsor.ca, which is checked exactly), so a misspelled "googl.com" would
+// otherwise save silently with nobody noticing until mail to it bounces.
+const KNOWN_EMAIL_DOMAINS = [
+  'gmail.com',
+  'googlemail.com',
+  'google.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'yahoo.com',
+  'icloud.com',
+  'me.com',
+  'aol.com',
+  'msn.com',
+  'protonmail.com',
+  'uwindsor.ca',
+]
+
+// Plain Levenshtein distance — how many single-character edits (insert/delete/swap) turn `a` into
+// `b`. Small, well-understood, and this only ever runs on short domain strings, so no need for a
+// dependency just for this one comparison.
+function editDistance(a: string, b: string): number {
+  const rows = a.length + 1
+  const cols = b.length + 1
+  const d: number[][] = Array.from({ length: rows }, (_, i) => [i, ...Array(cols - 1).fill(0)])
+  for (let j = 0; j < cols; j++) d[0][j] = j
+  for (let i = 1; i < rows; i++) {
+    for (let j = 1; j < cols; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+    }
+  }
+  return d[rows - 1][cols - 1]
+}
+
+// A soft suggestion, never a blocker — returns a corrected email to offer ("Did you mean
+// sai@google.com?") when the typed domain is a near-miss (1–2 characters off) of a well-known one,
+// or null when there's nothing worth flagging (exact match to a known domain, too different from
+// any of them to guess, or not a parseable email at all yet).
+export function suggestEmailCorrection(email: string): string | null {
+  const trimmed = email.trim()
+  const at = trimmed.lastIndexOf('@')
+  if (at === -1) return null
+  const local = trimmed.slice(0, at)
+  const domain = trimmed.slice(at + 1).toLowerCase()
+  if (!domain || KNOWN_EMAIL_DOMAINS.includes(domain)) return null
+
+  let closest: string | null = null
+  let closestDistance = Infinity
+  for (const known of KNOWN_EMAIL_DOMAINS) {
+    const distance = editDistance(domain, known)
+    if (distance < closestDistance) {
+      closestDistance = distance
+      closest = known
+    }
+  }
+
+  // A short typo distance relative to the domain's own length — "googl.com" (1 edit from
+  // "gmail.com"... actually from "google.com") is worth flagging; "mycompany.com" (nowhere near
+  // any known domain) should never get an unhelpful, wrong suggestion.
+  const maxDistance = domain.length <= 6 ? 1 : 2
+  if (!closest || closestDistance === 0 || closestDistance > maxDistance) return null
+  return `${local}@${closest}`
+}
 
 export const NAME_MAX_LENGTH = 50
 
@@ -222,6 +295,7 @@ export async function getLiveProgramSuggestions(faculty: string, level: StudentL
 }
 
 export interface NewStudentForm {
+  studentType: StudentType
   firstName: string
   middleName: string
   lastName: string
@@ -229,12 +303,17 @@ export interface NewStudentForm {
   email: string
   faculty: string
   customFaculty: string
+  // Which school or company an outside student is from — kept separate from faculty/customFaculty
+  // above, since those two are genuinely different things, and only used when studentType is
+  // 'Outside student'.
+  institution: string
   level: StudentLevel
   program: string
   currentYear: string
 }
 
 export const EMPTY_STUDENT_FORM: NewStudentForm = {
+  studentType: 'University of Windsor',
   firstName: '',
   middleName: '',
   lastName: '',
@@ -242,6 +321,7 @@ export const EMPTY_STUDENT_FORM: NewStudentForm = {
   email: '',
   faculty: '',
   customFaculty: '',
+  institution: '',
   level: 'Undergraduate',
   program: '',
   currentYear: '',

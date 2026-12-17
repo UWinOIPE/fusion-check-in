@@ -397,7 +397,7 @@ function AddInviteesSection({
               <thead>
                 <tr>
                   <th scope="col" className="px-3 py-2 text-left text-[11.5px] font-bold tracking-[0.4px] text-[#7c8aa0] uppercase">Name</th>
-                  <th scope="col" className="px-3 py-2 text-left text-[11.5px] font-bold tracking-[0.4px] text-[#7c8aa0] uppercase">Program</th>
+                  <th scope="col" className="px-3 py-2 text-left text-[11.5px] font-bold tracking-[0.4px] text-[#7c8aa0] uppercase">Email</th>
                   <th scope="col" className="px-3 py-2 text-right text-[11.5px] font-bold tracking-[0.4px] text-[#7c8aa0] uppercase">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -410,7 +410,7 @@ function AddInviteesSection({
                   return (
                     <tr key={student.uuid}>
                       <td className="border-t border-[#eef1f6] px-3 py-2.5 text-[13.5px] font-bold text-[#1d1d1f]">{student.fullName}</td>
-                      <td className="border-t border-[#eef1f6] px-3 py-2.5 text-[13px] text-[#33415c]">{student.program}</td>
+                      <td className="border-t border-[#eef1f6] px-3 py-2.5 text-[13px] text-[#33415c]">{student.email}</td>
                       <td className="border-t border-[#eef1f6] px-3 py-2.5 text-right">
                         {alreadyInvited ? (
                           <span className="inline-flex items-center rounded-[9px] border border-[#e2e6ee] bg-[#f2f5fa] px-3 py-1.5 text-[12.5px] font-bold whitespace-nowrap text-[#56617a]">

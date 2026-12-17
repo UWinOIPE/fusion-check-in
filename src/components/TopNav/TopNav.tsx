@@ -7,11 +7,7 @@ import { openInNewTabWithSession } from '../../lib/newTabSession'
 import {
   HomeIcon,
   CalendarIcon,
-  ClockIcon,
   PeopleIcon,
-  CheckCircleIcon,
-  GridIcon,
-  ChartIcon,
   SettingsIcon,
   LogOutIcon,
   MenuIcon,
@@ -44,7 +40,6 @@ const EVENT_SUB_ITEMS: SubNavItemDef[] = [
   { to: '/events/new', label: 'Add event' },
   { to: '/events/active', label: 'Active events' },
   { to: '/events/upcoming', label: 'Upcoming events' },
-  { to: '/analytics', label: 'Event analytics' },
 ]
 
 const STUDENT_SUB_ITEMS: SubNavItemDef[] = [
@@ -58,11 +53,7 @@ const STUDENT_SUB_ITEMS: SubNavItemDef[] = [
 const NAV_ITEMS: NavItemDef[] = [
   { to: '/', label: 'Dashboard', icon: HomeIcon, end: true },
   { to: '/events/all', label: 'Events', icon: CalendarIcon, subItems: EVENT_SUB_ITEMS, activeMatch: '/events' },
-  { to: '/sessions', label: 'Sessions', icon: ClockIcon },
   { to: '/students/directory', label: 'Students', icon: PeopleIcon, subItems: STUDENT_SUB_ITEMS, activeMatch: '/students' },
-  { to: '/attendance', label: 'Attendance', icon: CheckCircleIcon },
-  { to: '/programs', label: 'Programs', icon: GridIcon },
-  { to: '/analytics', label: 'Analytics', icon: ChartIcon },
 ]
 
 // Desktop nav items: plain text, not button-styled pills — a small yellow underline marks the
@@ -77,12 +68,13 @@ const DESKTOP_NAV_ITEM_INACTIVE = 'font-medium text-[#6e6e73] hover:text-[#1d1d1
 
 const DESKTOP_NAV_ITEM_ACTIVE = 'font-semibold text-[#1d1d1f]'
 
-// The active-state underline itself — full width of the item's own padding box (not measured to
-// the text), so it lines up cleanly without any JS width calculation. Scales in from the center
-// rather than just appearing, a small detail that reads as more deliberate/premium than an
-// instant-on bar, especially when switching between routes.
+// The active-state underline itself — a fixed-width mark centered under the item via left-1/2 +
+// -translate-x-1/2, independent of the label's own text width (letter-spacing/font metrics can
+// make a width matched to the padding box look slightly off-center for short labels). Scales in
+// from the center rather than just appearing, a small detail that reads as more deliberate/premium
+// than an instant-on bar, especially when switching between routes.
 const ACTIVE_UNDERLINE = (
-  <span className="absolute right-3.5 -bottom-[1px] left-3.5 h-[1.5px] origin-center scale-x-100 rounded-full bg-[#1d1d1f] [animation:underline-grow_220ms_cubic-bezier(0.34,1.56,0.64,1)_both]" />
+  <span className="absolute -bottom-[1px] left-1/2 h-[1.5px] w-5 -translate-x-1/2 origin-center scale-x-100 rounded-full bg-[#1d1d1f] [animation:underline-grow_220ms_cubic-bezier(0.34,1.56,0.64,1)_both]" />
 )
 
 const NAV_ITEM_INACTIVE = 'bg-transparent font-medium text-[#6e6e73] hover:bg-[#f2f5fa] hover:text-[#1d1d1f]'

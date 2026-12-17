@@ -12,6 +12,7 @@ import { MiniStatCard } from '../../components/MiniStatCard/MiniStatCard'
 import {
   EXPECTED_FIELD_KEYS,
   EXPECTED_FIELD_LABELS,
+  REQUIRED_FIELD_KEYS,
   guessColumnMapping,
   validateRows,
   fetchExistingStudentIndex,
@@ -53,11 +54,6 @@ const PRIMARY_BTN_CLASSES =
 const SECONDARY_BTN_CLASSES =
   'rounded-[14px] border border-[#e2e6ee] bg-white px-6 py-3.5 text-sm font-bold text-[#56617a] cursor-pointer [transition:background-color_150ms_ease] hover:bg-[#f2f5fa]'
 
-// Only name and email are required to create a new student — student_number, faculty, program and
-// year can all be filled in later via a follow-up CSV (matched by email) once they're known. See
-// csvImportData.ts's update path.
-const REQUIRED_FOR_NEW: ExpectedField[] = ['first_name', 'last_name', 'email']
-
 const OUTCOME_META: Record<ImportRow['outcome'], { label: string; bg: string; text: string }> = {
   new: { label: 'New', bg: '#e3edff', text: '#2f6fed' },
   update: { label: 'Update', bg: '#fff3d6', text: '#b3790a' },
@@ -98,13 +94,29 @@ function RowDetails({ row }: { row: ImportRow }) {
   }
   // Faculty and program are both optional now, so either (or both) can be blank — join only the
   // parts that exist instead of always placing a dot between them, which left a stray "··" when
-  // one side was empty.
-  const summary = [row.mapped.faculty, row.mapped.program].filter(Boolean).join(' · ') || 'No faculty/program set'
+  // one side was empty. An outside student's institution is shown ahead of faculty/program, since
+  // that's the more meaningful piece of information for that type.
+  const isOutsideRow = row.mapped.studentType === 'Outside student'
+  const parts = isOutsideRow ? [row.mapped.institution, row.mapped.faculty, row.mapped.program] : [row.mapped.faculty, row.mapped.program]
+  const summary = parts.filter(Boolean).join(' · ') || (isOutsideRow ? 'No institution/faculty set' : 'No faculty/program set')
   return (
     <span className="text-[#7c8aa0]">
       {summary}
       {!row.mapped.studentNumber && <span className="font-semibold text-[#a0740f]"> &middot; ID pending</span>}
     </span>
+  )
+}
+
+// A clear, always-visible badge next to the name — "Outside student" is otherwise buried inside
+// the Details column's text, easy to miss when scanning a long list of rows before confirming an
+// import. University of Windsor is the default/majority case and gets no badge, to keep the list
+// from being noisy when most rows are the normal case.
+function StudentTypeBadge({ row }: { row: ImportRow }) {
+  if (row.mapped.studentType !== 'Outside student') return null
+  return (
+    <Pill bg="#eef2ff" text="#4f46e5">
+      Outside student
+    </Pill>
   )
 }
 
@@ -307,8 +319,11 @@ export function ImportStudentsPage() {
           <div className={CARD_CLASSES}>
             <h2 className="m-0 mb-0.5 text-[13px] font-extrabold tracking-[0.6px] text-[#0d9488] uppercase">Upload a file</h2>
             <p className="m-0 -mt-2 text-[12.5px] text-[#9aa6ba]">
-              Expected columns: student_number, first_name, last_name, email, faculty, program, program_level, year, status.
-              Extra columns are ignored, and renamed columns can be matched on the next step.
+              Required columns: <b className="font-bold text-[#56617a]">{REQUIRED_FIELD_KEYS.map((f) => EXPECTED_FIELD_LABELS[f]).join(', ')}</b>.
+              Optional columns: {EXPECTED_FIELD_KEYS.filter((f) => !REQUIRED_FIELD_KEYS.includes(f))
+                .map((f) => EXPECTED_FIELD_LABELS[f])
+                .join(', ')}
+              . Extra columns are ignored, and renamed columns can be matched on the next step.
             </p>
 
             <div
@@ -328,7 +343,7 @@ export function ImportStudentsPage() {
               </div>
               <div>
                 <p className="m-0 text-[15px] font-bold text-[#12284a]">Drag and drop a CSV or Excel file here</p>
-                <p className="m-0 mt-1 text-[13px] text-[#7c8aa0]">or click to browse &mdash; .csv or .xlsx files</p>
+                <p className="m-0 mt-1 text-[13px] text-[#7c8aa0]">or click to browse: .csv or .xlsx files</p>
               </div>
               <input
                 ref={inputRef}
@@ -356,7 +371,7 @@ export function ImportStudentsPage() {
           <div className={CARD_CLASSES}>
             <h2 className="m-0 mb-0.5 text-[13px] font-extrabold tracking-[0.6px] text-[#0d9488] uppercase">Match your columns</h2>
             <p className="m-0 -mt-2 text-[12.5px] text-[#9aa6ba]">
-              We couldn&apos;t match every column automatically &mdash; confirm or adjust below. We&apos;ve pre-filled our best
+              We couldn&apos;t match every column automatically, confirm or adjust below. We&apos;ve pre-filled our best
               guesses.
             </p>
 
@@ -365,7 +380,7 @@ export function ImportStudentsPage() {
                 <div key={field} className="grid grid-cols-2 items-center gap-3 max-[601px]:grid-cols-1">
                   <label className={FIELD_LABEL_CLASSES}>
                     {EXPECTED_FIELD_LABELS[field]}
-                    {REQUIRED_FOR_NEW.includes(field) && <span className="text-[#9aa6ba]"> (required for new students)</span>}
+                    {REQUIRED_FIELD_KEYS.includes(field) && <span className="text-[#9aa6ba]"> (required for new students)</span>}
                   </label>
                   <select
                     value={mapping[field] ?? ''}
@@ -443,7 +458,12 @@ export function ImportStudentsPage() {
                       <tr key={row.rowNumber}>
                         <td className={`px-[18px] py-3.5 align-top text-[13px] text-[#9aa6ba] ${cellBorder}`}>{row.rowNumber}</td>
                         <td className={`px-[18px] py-3.5 align-top text-[13.5px] font-bold whitespace-nowrap text-[#12284a] ${cellBorder}`}>
-                          {row.mapped.firstName} {row.mapped.lastName}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span>
+                              {row.mapped.firstName} {row.mapped.lastName}
+                            </span>
+                            <StudentTypeBadge row={row} />
+                          </div>
                         </td>
                         <td className={`px-[18px] py-3.5 align-top text-[13px] text-[#33415c] ${cellBorder}`}>{row.mapped.email}</td>
                         <td className={`px-[18px] py-3.5 align-top ${cellBorder}`}>
@@ -467,9 +487,12 @@ export function ImportStudentsPage() {
                 return (
                   <div key={row.rowNumber} className="flex flex-col gap-1.5 rounded-2xl bg-white p-[18px] shadow-[0_2px_10px_rgba(15,40,74,0.05)]">
                     <div className="flex items-center justify-between gap-2.5">
-                      <span className="text-[14px] font-bold text-[#12284a]">
-                        {row.mapped.firstName} {row.mapped.lastName}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[14px] font-bold text-[#12284a]">
+                          {row.mapped.firstName} {row.mapped.lastName}
+                        </span>
+                        <StudentTypeBadge row={row} />
+                      </div>
                       <Pill bg={meta.bg} text={meta.text}>
                         {meta.label}
                       </Pill>

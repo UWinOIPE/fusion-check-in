@@ -8,16 +8,19 @@ import { fetchFusionId } from '../../data/fusionIds'
 import { generatePassPdf } from '../PassTools/generatePassPdf'
 import type { Student } from '../StudentDirectory/studentDirectoryData'
 import { handleEnterToAdvance } from '../../lib/formEnterNavigation'
+import { radioGroupKeyDown } from '../../lib/radioGroup'
 import {
   FACULTIES,
   LEVELS,
   YEARS,
   OTHER_OPTION,
+  STUDENT_TYPES,
   STUDENT_ID_PATTERN,
   EMAIL_PATTERN,
   NAME_MAX_LENGTH,
   NAME_PATTERN,
   getLiveProgramSuggestions,
+  suggestEmailCorrection,
   EMPTY_STUDENT_FORM,
   type NewStudentForm,
   type StudentLevel,
@@ -27,6 +30,19 @@ type FormErrors = Partial<Record<keyof NewStudentForm, string>>
 
 const FIELD_LABEL_CLASSES = 'text-[13px] font-bold text-[#33415c]'
 const FIELD_ERROR_CLASSES = 'text-[12.5px] font-semibold text-[#d1453d]'
+
+// Visual asterisk on a required field's label. aria-hidden since the actual announcement to a
+// screen reader comes from aria-required="true" on the input/select itself (added alongside every
+// use of this), not from this mark — a screen reader reading a bare "*" out loud would be noise,
+// not information.
+function RequiredMark() {
+  return (
+    <span aria-hidden="true" className="text-[#d1453d]">
+      {' '}
+      *
+    </span>
+  )
+}
 const CARD_CLASSES =
   'box-border flex w-full flex-col gap-[18px] rounded-2xl border border-[#eef6f5] bg-white px-[30px] py-7 shadow-[0_10px_30px_rgba(13,148,136,0.07)] max-[601px]:px-5 max-[601px]:py-[22px]'
 
@@ -65,18 +81,24 @@ function getErrors(form: NewStudentForm): FormErrors {
     errors.studentId = 'Student ID must be 9 digits'
   }
 
+  const isOutsideStudent = form.studentType === 'Outside student'
+
   if (!form.email.trim()) {
     errors.email = 'This field is required'
   } else if (!EMAIL_PATTERN.test(form.email.trim())) {
     errors.email = 'Enter a valid email address'
-  } else if (!form.email.trim().toLowerCase().endsWith('@uwindsor.ca')) {
+  } else if (!isOutsideStudent && !form.email.trim().toLowerCase().endsWith('@uwindsor.ca')) {
+    // Only a University of Windsor student is held to the @uwindsor.ca domain — an outside
+    // student's own school email, or a personal one, is exactly what we want to accept instead.
     errors.email = 'Must be a valid @uwindsor.ca email'
   }
 
   // Faculty, program and year are optional for now — only name and email are required to add a
   // student. Choosing "Other (type manually)" still requires actually typing a faculty name,
-  // though, since leaving that blank would silently save nothing.
-  if (form.faculty === OTHER_OPTION && !form.customFaculty.trim()) {
+  // though, since leaving that blank would silently save nothing. An outside student's faculty
+  // field is always free text (see the JSX below) and stays genuinely optional, same as it already
+  // is for a University of Windsor student who leaves Faculty blank entirely.
+  if (!isOutsideStudent && form.faculty === OTHER_OPTION && !form.customFaculty.trim()) {
     errors.customFaculty = 'This field is required'
   }
 
@@ -101,10 +123,24 @@ export function AddStudentForm() {
   const [submitError, setSubmitError] = useState('')
 
   const errors = attemptedSubmit ? getErrors(form) : {}
-  const effectiveFaculty = form.faculty === OTHER_OPTION ? form.customFaculty : form.faculty
+  const isOutsideStudent = form.studentType === 'Outside student'
+  // An outside student's faculty is always the free-text field below (there's no dropdown to pick
+  // from), same as choosing "Other" explicitly does for a University of Windsor student.
+  const effectiveFaculty = isOutsideStudent || form.faculty === OTHER_OPTION ? form.customFaculty : form.faculty
+  // Only relevant for an outside student — a University of Windsor email already has its exact
+  // domain checked (errors.email above), so a second, softer suggestion for the same thing would
+  // just be noise there.
+  const emailSuggestion = isOutsideStudent && !errors.email ? suggestEmailCorrection(form.email) : null
 
   function updateField<K extends keyof NewStudentForm>(field: K, value: NewStudentForm[K]) {
     setForm((prev) => ({ ...prev, [field]: value }))
+  }
+
+  function handleStudentTypeChange(studentType: NewStudentForm['studentType']) {
+    // Switching types clears the faculty/institution picks made under the other one, so a
+    // leftover University of Windsor faculty selection (or a typed-in outside one) can't silently
+    // carry over and get saved under the wrong type.
+    setForm((prev) => ({ ...prev, studentType, faculty: '', customFaculty: '', institution: '', program: '' }))
   }
 
   function handleFacultyChange(faculty: string) {
@@ -141,21 +177,30 @@ export function AddStudentForm() {
         last_name: form.lastName.trim(),
         email: form.email.trim(),
         faculty: effectiveFaculty,
+        institution: isOutsideStudent ? form.institution.trim() || null : null,
         program: form.program,
         level: form.level,
         year: form.currentYear,
         status: 'Active',
+        is_uwindsor_student: !isOutsideStudent,
       })
       .select()
       .single()
 
     if (studentError || !student) {
       setSubmitting(false)
-      setSubmitError(
-        studentError?.code === '23505'
-          ? 'A student with that ID or email already exists.'
-          : 'Something went wrong creating this student. Please try again.',
-      )
+      // Postgres reports exactly which column collided in `details` (e.g. "Key (email)=(...)
+      // already exists.") — read that back to name the actual field instead of a vague catch-all,
+      // falling back to the combined wording if the message shape ever changes.
+      let duplicateMessage = 'A student with that ID or email already exists.'
+      if (studentError?.code === '23505') {
+        if (studentError.details?.includes('(email)')) {
+          duplicateMessage = 'A student with that email already exists.'
+        } else if (studentError.details?.includes('(student_number)')) {
+          duplicateMessage = 'A student with that Student ID already exists.'
+        }
+      }
+      setSubmitError(studentError?.code === '23505' ? duplicateMessage : 'Something went wrong creating this student. Please try again.')
       return
     }
 
@@ -187,6 +232,8 @@ export function AddStudentForm() {
         dateJoined: student.created_at,
         passStatus: 'Active',
         reissueCount: 0,
+        isUwindsorStudent: !isOutsideStudent,
+        institution: isOutsideStudent ? form.institution.trim() || null : null,
       },
       passToken,
     })
@@ -282,8 +329,35 @@ export function AddStudentForm() {
         <h2 className="m-0 mb-0.5 text-[13px] font-extrabold tracking-[0.6px] text-[#0d9488] uppercase">Personal Info</h2>
 
         <div className="flex min-w-0 flex-col gap-1.5">
+          <span className={FIELD_LABEL_CLASSES}>Student type</span>
+          <div
+            role="radiogroup"
+            aria-label="Student type"
+            className="inline-flex w-fit gap-0.5 rounded-xl bg-[#eef1f6] p-1"
+          >
+            {STUDENT_TYPES.map((type) => (
+              <button
+                key={type}
+                type="button"
+                role="radio"
+                aria-checked={form.studentType === type}
+                tabIndex={form.studentType === type ? 0 : -1}
+                onClick={() => handleStudentTypeChange(type)}
+                onKeyDown={(e) => radioGroupKeyDown(e, (i) => handleStudentTypeChange(STUDENT_TYPES[i]))}
+                className={`rounded-[9px] border-none px-5 py-[9px] text-[13.5px] font-semibold [transition:background-color_150ms_ease,color_150ms_ease] ${
+                  form.studentType === type ? 'bg-[#12284a] text-white' : 'cursor-pointer bg-transparent text-[#56617a] hover:text-[#12284a]'
+                }`}
+              >
+                {type}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-1.5">
           <label htmlFor="firstName" className={FIELD_LABEL_CLASSES}>
             First Name
+            <RequiredMark />
           </label>
           <input
             id="firstName"
@@ -292,6 +366,7 @@ export function AddStudentForm() {
             onChange={(e) => updateField('firstName', e.target.value)}
             maxLength={NAME_MAX_LENGTH}
             className={inputClasses(Boolean(errors.firstName))}
+            aria-required="true"
             aria-invalid={Boolean(errors.firstName)}
             aria-describedby={errors.firstName ? 'firstName-error' : undefined}
           />
@@ -304,7 +379,7 @@ export function AddStudentForm() {
 
         <div className="flex min-w-0 flex-col gap-1.5">
           <label htmlFor="middleName" className={FIELD_LABEL_CLASSES}>
-            Middle Name <span className="font-medium text-[#9aa6ba]">(optional)</span>
+            Middle Name
           </label>
           <input
             id="middleName"
@@ -326,6 +401,7 @@ export function AddStudentForm() {
         <div className="flex min-w-0 flex-col gap-1.5">
           <label htmlFor="lastName" className={FIELD_LABEL_CLASSES}>
             Last Name
+            <RequiredMark />
           </label>
           <input
             id="lastName"
@@ -334,6 +410,7 @@ export function AddStudentForm() {
             onChange={(e) => updateField('lastName', e.target.value)}
             maxLength={NAME_MAX_LENGTH}
             className={inputClasses(Boolean(errors.lastName))}
+            aria-required="true"
             aria-invalid={Boolean(errors.lastName)}
             aria-describedby={errors.lastName ? 'lastName-error' : undefined}
           />
@@ -347,7 +424,7 @@ export function AddStudentForm() {
         <div className="grid grid-cols-2 gap-[18px] max-[601px]:grid-cols-1">
           <div className="flex min-w-0 flex-col gap-1.5">
             <label htmlFor="studentId" className={FIELD_LABEL_CLASSES}>
-              Student ID <span className="font-medium text-[#9aa6ba]">(optional)</span>
+              Student ID
             </label>
             <input
               id="studentId"
@@ -369,7 +446,8 @@ export function AddStudentForm() {
 
           <div className="flex min-w-0 flex-col gap-1.5">
             <label htmlFor="email" className={FIELD_LABEL_CLASSES}>
-              University Email
+              {isOutsideStudent ? 'Email' : 'University Email'}
+              <RequiredMark />
             </label>
             <input
               id="email"
@@ -377,7 +455,8 @@ export function AddStudentForm() {
               value={form.email}
               onChange={(e) => updateField('email', e.target.value)}
               className={inputClasses(Boolean(errors.email))}
-              placeholder="e.g. student@uwindsor.ca"
+              placeholder={isOutsideStudent ? 'e.g. their school or personal email' : 'e.g. student@uwindsor.ca'}
+              aria-required="true"
               aria-invalid={Boolean(errors.email)}
               aria-describedby={errors.email ? 'email-error' : undefined}
             />
@@ -386,6 +465,19 @@ export function AddStudentForm() {
                 {errors.email}
               </span>
             )}
+            {emailSuggestion && (
+              <p className="m-0 text-[12.5px] font-semibold text-[#9a6b0d]">
+                Did you mean{' '}
+                <button
+                  type="button"
+                  onClick={() => updateField('email', emailSuggestion)}
+                  className="cursor-pointer border-none bg-transparent p-0 font-bold text-[#0d9488] underline"
+                >
+                  {emailSuggestion}
+                </button>
+                ?
+              </p>
+            )}
           </div>
         </div>
       </section>
@@ -393,55 +485,92 @@ export function AddStudentForm() {
       <section className={CARD_CLASSES}>
         <h2 className="m-0 mb-0.5 text-[13px] font-extrabold tracking-[0.6px] text-[#0d9488] uppercase">Academic Info</h2>
 
-        <div className="flex min-w-0 flex-col gap-1.5">
-          <label htmlFor="faculty" className={FIELD_LABEL_CLASSES}>
-            Faculty <span className="font-medium text-[#9aa6ba]">(optional)</span>
-          </label>
-          <select
-            id="faculty"
-            value={form.faculty}
-            onChange={(e) => handleFacultyChange(e.target.value)}
-            className={`${inputClasses(Boolean(errors.faculty))} cursor-pointer`}
-            aria-invalid={Boolean(errors.faculty)}
-            aria-describedby={errors.faculty ? 'faculty-error' : undefined}
-          >
-            <option value="">Select a faculty</option>
-            {FACULTIES.map((f) => (
-              <option key={f} value={f}>
-                {f}
-              </option>
-            ))}
-            <option value={OTHER_OPTION}>{OTHER_OPTION}</option>
-          </select>
-          {errors.faculty && (
-            <span id="faculty-error" role="alert" className={FIELD_ERROR_CLASSES}>
-              {errors.faculty}
-            </span>
-          )}
-        </div>
+        {isOutsideStudent ? (
+          // Institution (which school or company) and Faculty (which department within it) are
+          // genuinely two different things — kept as two separate, plain typed-in fields, both
+          // optional, rather than one combined field someone has to awkwardly fit both into.
+          <>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <label htmlFor="institution" className={FIELD_LABEL_CLASSES}>
+                Institution
+              </label>
+              <input
+                id="institution"
+                type="text"
+                value={form.institution}
+                onChange={(e) => updateField('institution', e.target.value)}
+                className={inputClasses(false)}
+                placeholder="e.g. their school or company"
+              />
+            </div>
 
-        {form.faculty === OTHER_OPTION && (
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <label htmlFor="customFaculty" className={FIELD_LABEL_CLASSES}>
-              Faculty name
-            </label>
-            <input
-              id="customFaculty"
-              type="text"
-              value={form.customFaculty}
-              onChange={(e) => updateField('customFaculty', e.target.value)}
-              className={inputClasses(Boolean(errors.customFaculty))}
-              placeholder="Enter the faculty name"
-              autoFocus
-              aria-invalid={Boolean(errors.customFaculty)}
-              aria-describedby={errors.customFaculty ? 'customFaculty-error' : undefined}
-            />
-            {errors.customFaculty && (
-              <span id="customFaculty-error" role="alert" className={FIELD_ERROR_CLASSES}>
-                {errors.customFaculty}
-              </span>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <label htmlFor="customFaculty" className={FIELD_LABEL_CLASSES}>
+                Faculty
+              </label>
+              <input
+                id="customFaculty"
+                type="text"
+                value={form.customFaculty}
+                onChange={(e) => updateField('customFaculty', e.target.value)}
+                className={inputClasses(false)}
+                placeholder="e.g. their department, if they have one"
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <label htmlFor="faculty" className={FIELD_LABEL_CLASSES}>
+                Faculty
+              </label>
+              <select
+                id="faculty"
+                value={form.faculty}
+                onChange={(e) => handleFacultyChange(e.target.value)}
+                className={`${inputClasses(Boolean(errors.faculty))} cursor-pointer`}
+                aria-invalid={Boolean(errors.faculty)}
+                aria-describedby={errors.faculty ? 'faculty-error' : undefined}
+              >
+                <option value="">Select a faculty</option>
+                {FACULTIES.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+                <option value={OTHER_OPTION}>{OTHER_OPTION}</option>
+              </select>
+              {errors.faculty && (
+                <span id="faculty-error" role="alert" className={FIELD_ERROR_CLASSES}>
+                  {errors.faculty}
+                </span>
+              )}
+            </div>
+
+            {form.faculty === OTHER_OPTION && (
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <label htmlFor="customFaculty" className={FIELD_LABEL_CLASSES}>
+                  Faculty name
+                </label>
+                <input
+                  id="customFaculty"
+                  type="text"
+                  value={form.customFaculty}
+                  onChange={(e) => updateField('customFaculty', e.target.value)}
+                  className={inputClasses(Boolean(errors.customFaculty))}
+                  placeholder="Enter the faculty name"
+                  autoFocus
+                  aria-invalid={Boolean(errors.customFaculty)}
+                  aria-describedby={errors.customFaculty ? 'customFaculty-error' : undefined}
+                />
+                {errors.customFaculty && (
+                  <span id="customFaculty-error" role="alert" className={FIELD_ERROR_CLASSES}>
+                    {errors.customFaculty}
+                  </span>
+                )}
+              </div>
             )}
-          </div>
+          </>
         )}
 
         <div className="flex min-w-0 flex-col gap-1.5">
@@ -464,7 +593,7 @@ export function AddStudentForm() {
 
         <div className="flex min-w-0 flex-col gap-1.5">
           <label htmlFor="program" className={FIELD_LABEL_CLASSES}>
-            Course / Academic Program <span className="font-medium text-[#9aa6ba]">(optional)</span>
+            Course / Academic Program
           </label>
           <ProgramAutocomplete
             id="program"
@@ -483,7 +612,7 @@ export function AddStudentForm() {
 
         <div className="flex min-w-0 flex-col gap-1.5">
           <label htmlFor="currentYear" className={FIELD_LABEL_CLASSES}>
-            Current Year <span className="font-medium text-[#9aa6ba]">(optional)</span>
+            Current Year
           </label>
           <select
             id="currentYear"

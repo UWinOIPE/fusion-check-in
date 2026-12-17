@@ -28,6 +28,8 @@ interface StudentRow {
   year: string
   status: StudentStatus
   created_at: string
+  is_uwindsor_student: boolean
+  institution: string | null
 }
 
 interface LookupPassByTokenRow {
@@ -56,7 +58,7 @@ export async function lookupScannedCode(raw: string): Promise<ScanResult> {
 
   const { data: s, error: studentError } = await supabase
     .from('students')
-    .select('id, student_number, first_name, last_name, email, faculty, program, level, year, status, created_at')
+    .select('id, student_number, first_name, last_name, email, faculty, program, level, year, status, created_at, is_uwindsor_student, institution')
     .eq('id', passRow.student_id)
     .maybeSingle<StudentRow>()
 
@@ -77,6 +79,8 @@ export async function lookupScannedCode(raw: string): Promise<ScanResult> {
     dateJoined: s.created_at,
     passStatus: passRow.pass_status,
     reissueCount: 0,
+    isUwindsorStudent: s.is_uwindsor_student,
+    institution: s.institution,
   }
 
   if (passRow.pass_status === 'Revoked') return { status: 'revoked', student }

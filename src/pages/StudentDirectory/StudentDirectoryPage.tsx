@@ -7,6 +7,7 @@ import { StudentCard } from '../../components/StudentCard/StudentCard'
 import { FACULTIES, YEARS, LEVELS, type StudentLevel } from '../AddStudent/addStudentData'
 import {
   fetchStudents,
+  fetchDistinctInstitutions,
   countAllStudents,
   getInitials,
   getAvatarTheme,
@@ -14,6 +15,7 @@ import {
   STATUS_COLORS,
   type Student,
   type StudentStatus,
+  type StudentTypeFilter,
   type AvatarTheme,
 } from './studentDirectoryData'
 import { StudentProfileModal } from './StudentProfileModal'
@@ -37,7 +39,11 @@ const RESET_BTN_CLASSES =
 
 function FilterField({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-[150px] flex-col gap-[7px] max-[701px]:min-w-full max-[901px]:min-w-[47%] max-[901px]:flex-1">
+    // flex-1 with a min-width floor, not an intrinsic/content-based width — a plain <select> would
+    // otherwise size itself to its longest option (Faculty's full names are much longer than, say,
+    // Status's), making fields wildly uneven widths and wrapping unevenly, exactly the "Status
+    // alone on its own row" look this replaces.
+    <div className="flex min-w-[150px] flex-1 basis-[150px] flex-col gap-[7px] max-[701px]:min-w-full max-[701px]:basis-full">
       <span className="text-[11px] font-bold tracking-[0.6px] text-[#9aa6ba] uppercase">{label}</span>
       {children}
     </div>
@@ -81,7 +87,17 @@ export function StudentDirectoryPage() {
   const [level, setLevel] = useState<StudentLevel | 'All'>('All')
   const [year, setYear] = useState('All')
   const [status, setStatus] = useState<StudentStatus | 'All'>('All')
+  const [studentType, setStudentType] = useState<StudentTypeFilter>('All')
+  const [institution, setInstitution] = useState('All')
   const [page, setPage] = useState(1)
+
+  // Populated once, from whatever institutions actually exist among outside students already in
+  // the database — not a fixed list, see fetchDistinctInstitutions's own comment. Only shown/used
+  // when Student Type is set to Outside student (see the filter bar below).
+  const [institutionOptions, setInstitutionOptions] = useState<string[]>([])
+  useEffect(() => {
+    fetchDistinctInstitutions().then(setInstitutionOptions)
+  }, [])
 
   const [students, setStudents] = useState<Student[]>([])
   const [totalCount, setTotalCount] = useState(0)
@@ -94,19 +110,19 @@ export function StudentDirectoryPage() {
     countAllStudents().then(setAllStudentsCount)
   }, [])
 
-  const filterKey = JSON.stringify({ studentIdQuery, nameQuery, faculty, level, year, status })
+  const filterKey = JSON.stringify({ studentIdQuery, nameQuery, faculty, level, year, status, studentType, institution })
   const [lastFilterKey, setLastFilterKey] = useState(filterKey)
   if (filterKey !== lastFilterKey) {
     setLastFilterKey(filterKey)
     setPage(1)
   }
 
-  const requestKey = JSON.stringify({ page, studentIdQuery, nameQuery, faculty, level, year, status })
+  const requestKey = JSON.stringify({ page, studentIdQuery, nameQuery, faculty, level, year, status, studentType, institution })
   const loading = requestKey !== resultKey
 
   useEffect(() => {
     let cancelled = false
-    fetchStudents({ page, pageSize: PAGE_SIZE, studentIdQuery, nameQuery, faculty, level, year, status }).then((result) => {
+    fetchStudents({ page, pageSize: PAGE_SIZE, studentIdQuery, nameQuery, faculty, level, year, status, studentType, institution }).then((result) => {
       if (cancelled) return
       setStudents(result.students)
       setTotalCount(result.totalCount)
@@ -115,7 +131,7 @@ export function StudentDirectoryPage() {
     return () => {
       cancelled = true
     }
-  }, [requestKey, page, studentIdQuery, nameQuery, faculty, level, year, status])
+  }, [requestKey, page, studentIdQuery, nameQuery, faculty, level, year, status, studentType, institution])
 
   const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE))
   const currentPage = Math.min(page, totalPages)
@@ -129,11 +145,30 @@ export function StudentDirectoryPage() {
     setLevel('All')
     setYear('All')
     setStatus('All')
+    setStudentType('All')
+    setInstitution('All')
+  }
+
+  // Institution lives inside the same dropdown as Student Type now, as its own option under an
+  // "Outside student" group, rather than a second field — a specific institution's value is
+  // prefixed ("institution:Name") so it can't collide with the plain All/University of
+  // Windsor/Outside student values, and is decoded back into the two separate pieces of state the
+  // data layer (fetchStudents) actually takes.
+  const studentTypeSelectValue = studentType === 'Outside student' && institution !== 'All' ? `institution:${institution}` : studentType
+
+  function handleStudentTypeSelectChange(value: string) {
+    if (value.startsWith('institution:')) {
+      setStudentType('Outside student')
+      setInstitution(value.slice('institution:'.length))
+    } else {
+      setStudentType(value as StudentTypeFilter)
+      setInstitution('All')
+    }
   }
 
   return (
     <div className="flex flex-col gap-[22px]">
-      <div className="flex flex-wrap items-end gap-3.5 rounded-[18px] bg-white px-[22px] py-5 shadow-[0_2px_10px_rgba(15,40,74,0.05)] max-[901px]:gap-3">
+      <div className="flex flex-wrap items-end gap-x-7 gap-y-4 rounded-[18px] bg-white px-[22px] py-5 shadow-[0_2px_10px_rgba(15,40,74,0.05)] max-[901px]:gap-x-5">
           <FilterField label="Student Name">
             <div className="flex min-w-[200px] items-center gap-2 rounded-[10px] border border-[#e2e6ee] bg-white px-3 py-[10px] text-[#7c8aa0] [transition:border-color_150ms_ease] focus-within:border-[#0d9488]">
               <SearchIcon size={16} />
@@ -160,6 +195,22 @@ export function StudentDirectoryPage() {
                 className="flex-1 border-none text-[13.5px] text-[#12284a] outline-none"
               />
             </div>
+          </FilterField>
+
+          <FilterField label="Student Type">
+            <select
+              className={FILTER_SELECT_CLASSES}
+              value={studentTypeSelectValue}
+              onChange={(e) => handleStudentTypeSelectChange(e.target.value)}
+            >
+              <option value="All">All</option>
+              <option value="University of Windsor">University of Windsor</option>
+              {institutionOptions.map((i) => (
+                <option key={i} value={`institution:${i}`}>
+                  {i}
+                </option>
+              ))}
+            </select>
           </FilterField>
 
           <FilterField label="Faculty">
@@ -315,7 +366,22 @@ export function StudentDirectoryPage() {
                           {student.lastName}
                         </td>
                         <td className={`px-[22px] py-4 align-middle text-[13.5px] text-[#33415c] ${cellBorder}`}>{student.email}</td>
-                        <td className={`px-[22px] py-4 align-middle text-[13.5px] text-[#33415c] ${cellBorder}`}>{student.faculty}</td>
+                        <td className={`px-[22px] py-4 align-middle text-[13.5px] text-[#33415c] ${cellBorder}`}>
+                          {student.isUwindsorStudent ? (
+                            student.faculty
+                          ) : (
+                            <div className="flex flex-col gap-1">
+                              <span className="inline-flex w-fit items-center rounded-full bg-[#eef2ff] px-2 py-[2px] text-[10.5px] font-bold text-[#4f46e5]">
+                                Outside
+                              </span>
+                              {(student.institution || student.faculty) && (
+                                <span className="text-[12px] text-[#56617a]">
+                                  {[student.institution, student.faculty].filter(Boolean).join(' · ')}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
                         <td className={`px-[22px] py-4 align-middle text-[13.5px] text-[#33415c] ${cellBorder}`}>{student.program}</td>
                         <td className={`px-[22px] py-4 align-middle text-[13.5px] text-[#33415c] ${cellBorder}`}>
                           <div className="font-semibold text-[#12284a]">{student.level}</div>

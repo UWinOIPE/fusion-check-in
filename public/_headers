@@ -1,0 +1,21 @@
+# Cloudflare Pages reads this file and applies these headers to every response matching the
+# pattern on the left. See public/_redirects for the SPA rewrite this app already relies on.
+#
+# Scoped to exactly what this app actually does: everything is bundled/self-hosted (no external
+# scripts, fonts, or CDNs — confirmed by checking index.html and the whole src/ tree), it only ever
+# talks to its own Supabase project (REST/Auth over HTTPS, Realtime over a WebSocket), and it uses
+# the camera for QR scanning. Nothing here should need loosening unless a genuinely new external
+# resource is added later — if so, the browser's own console will show exactly which CSP directive
+# blocked it.
+#
+# This can only be verified once actually deployed — Cloudflare Pages is what reads this file, the
+# local `npm run dev` server never does, so a CSP mistake here would not show up until a real
+# deploy. Check the browser console for "Content-Security-Policy" errors right after the first
+# deploy that includes this file, before considering it done.
+
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=()
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'

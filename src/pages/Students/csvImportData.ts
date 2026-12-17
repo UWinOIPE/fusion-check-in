@@ -1,5 +1,5 @@
 import { supabase } from '../../lib/supabaseClient'
-import { FACULTIES, LEVELS, STUDENT_ID_PATTERN, type StudentLevel } from '../AddStudent/addStudentData'
+import { FACULTIES, LEVELS, STUDENT_ID_PATTERN, STUDENT_TYPES, type StudentLevel, type StudentType } from '../AddStudent/addStudentData'
 import { STATUS_OPTIONS, updateStudent, type Student, type StudentStatus } from '../StudentDirectory/studentDirectoryData'
 
 export const EXPECTED_FIELD_KEYS = [
@@ -7,7 +7,9 @@ export const EXPECTED_FIELD_KEYS = [
   'first_name',
   'last_name',
   'email',
+  'student_type',
   'faculty',
+  'institution',
   'program',
   'program_level',
   'year',
@@ -21,12 +23,20 @@ export const EXPECTED_FIELD_LABELS: Record<ExpectedField, string> = {
   first_name: 'First name',
   last_name: 'Last name',
   email: 'Email',
+  student_type: 'Student type',
   faculty: 'Faculty',
+  institution: 'Institution',
   program: 'Program',
   program_level: 'Program level',
   year: 'Year',
   status: 'Status',
 }
+
+// The only columns a brand new student actually needs — everything else in EXPECTED_FIELD_KEYS
+// can be left blank or omitted entirely. Kept here, next to the actual "Missing first name" /
+// "Missing last name" / "Missing email" checks in validateRows below, so the two can never drift
+// apart the way the old hardcoded hint text on the Upload step once did.
+export const REQUIRED_FIELD_KEYS: ExpectedField[] = ['first_name', 'last_name', 'email']
 
 // Header aliases for auto-mapping — checked only when a field's exact normalized name isn't
 // present in the file (see guessColumnMapping's `exact` flag).
@@ -35,7 +45,11 @@ const FIELD_ALIASES: Record<ExpectedField, string[]> = {
   first_name: ['first_name', 'firstname', 'first', 'given_name'],
   last_name: ['last_name', 'lastname', 'last', 'surname', 'family_name'],
   email: ['email', 'email_address', 'university_email'],
+  // Blank/unmapped defaults to University of Windsor (see MappedFields below) — matches the
+  // database column's own default, since every student imported before this existed was one.
+  student_type: ['student_type', 'type', 'outside_student'],
   faculty: ['faculty'],
+  institution: ['institution', 'school', 'company', 'organization'],
   program: ['program', 'course', 'academic_program', 'major'],
   program_level: ['program_level', 'level'],
   year: ['year', 'current_year', 'year_of_study'],
@@ -125,7 +139,11 @@ interface MappedFields {
   firstName: string
   lastName: string
   email: string
+  // Blank cell, or no column mapped at all, reads as University of Windsor — same default the
+  // database column itself has, and matches every row imported before this field existed.
+  studentType: StudentType
   faculty: string
+  institution: string
   program: string
   level: string
   year: string
@@ -182,12 +200,21 @@ export function validateRows(
   )
 
   const rows: ImportRow[] = rawRows.map((raw, index) => {
+    const rawStudentType = getMappedValue(raw, mapping, 'student_type')
+    const matchedType = STUDENT_TYPES.find((t) => t.toLowerCase() === rawStudentType.toLowerCase())
+    const isOutsideRow = matchedType === 'Outside student'
+
     const mapped: MappedFields = {
       studentNumber: getMappedValue(raw, mapping, 'student_number'),
       firstName: getMappedValue(raw, mapping, 'first_name'),
       lastName: getMappedValue(raw, mapping, 'last_name'),
       email: normalizeEmail(getMappedValue(raw, mapping, 'email')),
+      // Falls back to University of Windsor both when the cell is blank and when it's an
+      // unrecognized value — the unrecognized case also gets its own error below, this just keeps
+      // `mapped` itself always validly typed either way.
+      studentType: matchedType ?? 'University of Windsor',
       faculty: getMappedValue(raw, mapping, 'faculty'),
+      institution: getMappedValue(raw, mapping, 'institution'),
       program: getMappedValue(raw, mapping, 'program'),
       level: getMappedValue(raw, mapping, 'program_level'),
       year: getMappedValue(raw, mapping, 'year'),
@@ -200,13 +227,18 @@ export function validateRows(
     if (!mapped.email) errors.push('Missing email')
     else if (!EMAIL_REGEX.test(mapped.email)) errors.push('Invalid email format')
 
+    if (rawStudentType && !matchedType) {
+      errors.push(`Student type must be one of: ${STUDENT_TYPES.join(', ')}`)
+    }
+
     if (mapped.studentNumber && !STUDENT_ID_PATTERN.test(mapped.studentNumber)) {
       errors.push('Student ID must be 9 digits')
     }
     // Catches exactly the "university name instead of faculty" mistake — matches the same closed
     // list the manual Add Student form's dropdown offers, so a CSV can't sneak in something that
-    // form wouldn't have allowed.
-    if (mapped.faculty && !FACULTIES.some((f) => f.toLowerCase() === mapped.faculty.toLowerCase())) {
+    // form wouldn't have allowed. Skipped for an outside student, whose faculty is free text, same
+    // as the manual form's own "Faculty or institution" field for that type.
+    if (!isOutsideRow && mapped.faculty && !FACULTIES.some((f) => f.toLowerCase() === mapped.faculty.toLowerCase())) {
       errors.push(`Faculty must be one of: ${FACULTIES.join(', ')}`)
     }
     if (mapped.level && !LEVELS.some((l) => l.toLowerCase() === mapped.level.toLowerCase())) {
@@ -306,7 +338,10 @@ export interface WriteResult {
 export async function insertImportedStudent(row: ImportRow): Promise<WriteResult> {
   const level = row.mapped.level ? (toCanonical(row.mapped.level, LEVELS) as StudentLevel) : 'Undergraduate'
   const status = row.mapped.status ? (toCanonical(row.mapped.status, STATUS_OPTIONS) as StudentStatus) : 'Active'
-  const faculty = toCanonical(row.mapped.faculty, FACULTIES)
+  const isOutsideStudent = row.mapped.studentType === 'Outside student'
+  // Only run through the closed-list canonicalizer for a University of Windsor row — an outside
+  // student's faculty is free text and was never validated against FACULTIES to begin with.
+  const faculty = isOutsideStudent ? row.mapped.faculty : toCanonical(row.mapped.faculty, FACULTIES)
 
   const { data: student, error: studentError } = await supabase
     .from('students')
@@ -317,7 +352,9 @@ export async function insertImportedStudent(row: ImportRow): Promise<WriteResult
       first_name: row.mapped.firstName,
       last_name: row.mapped.lastName,
       email: row.mapped.email,
+      is_uwindsor_student: !isOutsideStudent,
       faculty,
+      institution: isOutsideStudent ? row.mapped.institution || null : null,
       program: row.mapped.program,
       level,
       year: row.mapped.year,

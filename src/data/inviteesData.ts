@@ -137,7 +137,11 @@ export async function searchStudents(query: string): Promise<Student[]> {
   const { data, error } = await supabase
     .from('students')
     .select(STUDENT_SELECT)
-    .or(`first_name.ilike.%${term}%,last_name.ilike.%${term}%,student_number.ilike.%${term}%`)
+    // Email is included specifically for an outside student — they often have no student number at
+    // all (it's optional, and only meaningful for a University of Windsor student to begin with),
+    // so name is sometimes the only other thing staff can search by, and two outside students can
+    // easily share a common first or last name with no ID to tell them apart by.
+    .or(`first_name.ilike.%${term}%,last_name.ilike.%${term}%,student_number.ilike.%${term}%,email.ilike.%${term}%`)
     .order('last_name', { ascending: true })
     .limit(20)
   if (error) throw error

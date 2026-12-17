@@ -12,7 +12,20 @@ const CARD_CLASSES =
 
 // Only fields worth their own review column — status is optional/rarely messy and program is
 // mostly a pass-through, so showing them here would add width without adding anything to review.
-const REVIEW_FIELDS: ExpectedField[] = ['first_name', 'last_name', 'email', 'student_number', 'faculty', 'program', 'program_level', 'year']
+// student_type and institution are here specifically so an outside student (and which school or
+// company they're from) is visible and editable in this table, not just the plain CSV path.
+const REVIEW_FIELDS: ExpectedField[] = [
+  'first_name',
+  'last_name',
+  'email',
+  'student_number',
+  'student_type',
+  'faculty',
+  'institution',
+  'program',
+  'program_level',
+  'year',
+]
 
 function cellClasses(cell: CleanedField): string {
   if (cell.confidence === 'low') return 'border-[#f8c9c9] bg-[#fdf3f3] text-[#9a2f29]'
@@ -52,7 +65,7 @@ export function SmartImportReview({ rows, onRowsChange, skipped, onToggleSkip, d
   return (
     <div className="flex flex-col gap-[18px]">
       <div className={CARD_CLASSES}>
-        <h2 className="m-0 mb-0.5 text-[13px] font-extrabold tracking-[0.6px] text-[#0d9488] uppercase">Smart import — review</h2>
+        <h2 className="m-0 mb-0.5 text-[13px] font-extrabold tracking-[0.6px] text-[#0d9488] uppercase">Smart import: review</h2>
         <p className="m-0 -mt-2 text-[12.5px] text-[#9aa6ba]">
           Every cell below was cleaned automatically. Blue means we changed something confidently, amber means we guessed and you
           should confirm it, red means we couldn&apos;t make sense of it. Edit any cell directly before importing.
@@ -124,7 +137,7 @@ export function SmartImportReview({ rows, onRowsChange, skipped, onToggleSkip, d
                     )
                   })}
                   <td className="border-b border-[#f2f4f8] px-3 py-2.5 align-top text-[11.5px] text-[#7c8aa0]">
-                    {row.reasons.length > 0 ? row.reasons.join('; ') : <span className="text-[#c3ccdb]">&mdash;</span>}
+                    {row.reasons.length > 0 ? row.reasons.join('; ') : <span className="text-[#c3ccdb]">None</span>}
                   </td>
                   <td className="border-b border-[#f2f4f8] px-3 py-2.5 text-right align-top">
                     <button

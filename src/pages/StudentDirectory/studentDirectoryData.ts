@@ -30,6 +30,13 @@ export interface Student {
   // Superseded by real pass-token rotation once Reissue is wired to the `passes` table directly;
   // kept at 0 for now so existing callers (QR preview, PDF) still have a value to read.
   reissueCount: number
+  // Whether this is a real University of Windsor student (the default — true for every student
+  // added before this field existed) or an outside student, added via AddStudentForm.tsx's
+  // "Student type" toggle or the matching CSV import column. See schema-outside-students.sql.
+  isUwindsorStudent: boolean
+  // Which school or company an outside student is from — null for a University of Windsor
+  // student, for whom this has no meaning. See schema-student-institution.sql.
+  institution: string | null
 }
 
 export const STATUS_OPTIONS: StudentStatus[] = ['Active', 'Alumni', 'Withdrawn']
@@ -69,6 +76,8 @@ export interface StudentRow {
   year: string
   status: StudentStatus
   created_at: string
+  is_uwindsor_student: boolean
+  institution: string | null
   passes: { status: PassStatus }[] | { status: PassStatus } | null
 }
 
@@ -91,6 +100,8 @@ export function mapStudentRow(row: StudentRow): Student {
     dateJoined: row.created_at,
     passStatus: pass?.status ?? 'Active',
     reissueCount: 0,
+    isUwindsorStudent: row.is_uwindsor_student,
+    institution: row.institution,
   }
 }
 
@@ -103,6 +114,9 @@ function splitSearchWords(term: string): string[] {
   return term.trim().split(/\s+/).filter(Boolean)
 }
 
+// 'All' means no filter; the other two match is_uwindsor_student true/false respectively.
+export type StudentTypeFilter = 'All' | 'University of Windsor' | 'Outside student'
+
 export interface StudentQueryParams {
   page: number
   pageSize: number
@@ -112,6 +126,10 @@ export interface StudentQueryParams {
   year?: string
   status?: StudentStatus | 'All'
   level?: StudentLevel | 'All'
+  studentType?: StudentTypeFilter
+  // Only meaningful alongside studentType: 'Outside student' — ignored otherwise. 'All' means any
+  // institution; a specific value narrows to exactly that one.
+  institution?: string
 }
 
 export interface StudentQueryResult {
@@ -121,7 +139,7 @@ export interface StudentQueryResult {
 
 // Real, paginated Supabase query against the `students` table (joined to its one `passes` row).
 export async function fetchStudents(params: StudentQueryParams): Promise<StudentQueryResult> {
-  const { page, pageSize, studentIdQuery, nameQuery, faculty, year, status, level } = params
+  const { page, pageSize, studentIdQuery, nameQuery, faculty, year, status, level, studentType, institution } = params
 
   let query = supabase.from('students').select(SELECT_WITH_PASS, { count: 'exact' })
 
@@ -137,6 +155,8 @@ export async function fetchStudents(params: StudentQueryParams): Promise<Student
   if (year && year !== 'All') query = query.eq('year', year)
   if (status && status !== 'All') query = query.eq('status', status)
   if (level && level !== 'All') query = query.eq('level', level)
+  if (studentType && studentType !== 'All') query = query.eq('is_uwindsor_student', studentType === 'University of Windsor')
+  if (studentType === 'Outside student' && institution && institution !== 'All') query = query.eq('institution', institution)
 
   const start = (page - 1) * pageSize
   const { data, error, count } = await query.order('first_name', { ascending: true }).range(start, start + pageSize - 1)
@@ -206,6 +226,16 @@ export async function fetchDistinctPrograms(faculty: string, level: StudentLevel
   return Array.from(new Set((data ?? []).map((row) => row.program as string).filter(Boolean)))
 }
 
+// Every distinct institution an outside student has actually been recorded with, for the Directory's
+// own Institution filter — not a fixed list, since outside students can come from any number of
+// different schools or companies, and new ones show up here automatically the moment a student from
+// a new institution is added (AddStudentForm.tsx or an import), without any code change.
+export async function fetchDistinctInstitutions(): Promise<string[]> {
+  const { data, error } = await supabase.from('students').select('institution').eq('is_uwindsor_student', false)
+  if (error) throw error
+  return Array.from(new Set((data ?? []).map((row) => row.institution as string | null).filter((v): v is string => Boolean(v)))).sort()
+}
+
 // Exact-match lookup by student number — used by the Scanner to resolve a scanned pass to a
 // real student.
 export async function fetchStudentById(id: string): Promise<Student | null> {
@@ -232,6 +262,8 @@ export async function updateStudent(uuid: string, changes: Partial<Omit<Student,
   if (changes.level !== undefined) patch.level = changes.level
   if (changes.year !== undefined) patch.year = changes.year
   if (changes.status !== undefined) patch.status = changes.status
+  if (changes.isUwindsorStudent !== undefined) patch.is_uwindsor_student = changes.isUwindsorStudent
+  if (changes.institution !== undefined) patch.institution = changes.institution
 
   if (Object.keys(patch).length === 0) {
     const { data, error } = await supabase.from('students').select(SELECT_WITH_PASS).eq('id', uuid).single()
